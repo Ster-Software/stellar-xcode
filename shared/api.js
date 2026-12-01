@@ -1,14 +1,14 @@
-// Talks to the simulator bridge, which runs in the extension's own process (lib/server.mjs, started by main.mjs).
+// Talks to the simulators' local server (lib/sim/server.mjs, in the extension's own process). The extension says where
+// it runs (useExtension().call('bridge')).
 import { useEffect, useState } from 'react';
 
 const POLL_MS = 1500;
 
-/** Where the bridge runs, as the extension's main code says (setBridge); null until it did. */
 let bridgeUrl = null;
 let found = null;
 const waiting = new Promise((resolve) => { found = resolve; });
 
-/** The extension told where its bridge runs (index.jsx asks it with useExtension().call('bridge')). */
+/** The extension told where its server runs. */
 export function setBridge(url) {
   bridgeUrl = url;
   found(url);
@@ -22,27 +22,24 @@ export async function call(path, body) {
       ? { cache: 'no-store' }
       : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   } catch (error) {
-    throw new Error(`De simulator-bridge antwoordt niet (${error.message}).`);
+    throw new Error(`De simulators antwoorden niet (${error.message}).`);
   }
-  const json = await response.json().catch(() => ({ ok: false, error: `Bridge gaf ${response.status}` }));
-  if (!json.ok) throw new Error(json.error || 'Onbekende fout van de bridge.');
+  const json = await response.json().catch(() => ({ ok: false, error: `Antwoord ${response.status}` }));
+  if (!json.ok) throw new Error(json.error || 'Onbekende fout.');
   return json.data;
 }
 
-/** Tells the bridge this panel is going away (it stops itself unless a panel comes back soon). */
-export function sayGoodbye() {
+/** Tells the server simulator `udid`'s panel is going away (it stops, when Stellar started it, unless used again soon). */
+export function sayGoodbye(udid) {
   // sendBeacon still goes out while the view is being torn down; plain text, so no CORS preflight.
-  if (bridgeUrl) navigator.sendBeacon(`${bridgeUrl}/bye`, '');
+  if (bridgeUrl && udid) navigator.sendBeacon(`${bridgeUrl}/bye?udid=${encodeURIComponent(udid)}`, '');
 }
 
-/** Only used once /status answered, so the bridge's URL is known. */
-export const streamUrl = (udid) => `${bridgeUrl}/stream?udid=${encodeURIComponent(udid)}`;
+/** Simulator `udid`'s picture; only used once /status answered, so the address is known. */
+export const streamUrl = (udid, generation) => `${bridgeUrl}/stream?udid=${encodeURIComponent(udid)}&g=${generation}`;
 
-/**
- * Polls GET /status. Returns { online: undefined | boolean, status, refresh }:
- * online undefined while the first poll runs, false when the bridge doesn't answer.
- */
-export function useBridge() {
+/** Polls /status: { online: undefined | boolean, status, refresh }; online undefined while the first poll runs. */
+export function useSimulators() {
   const [online, setOnline] = useState(undefined);
   const [status, setStatus] = useState(null);
   const [tick, setTick] = useState(0);
@@ -68,7 +65,8 @@ export function useBridge() {
   return { online, status, refresh: () => setTick((t) => t + 1) };
 }
 
-/** True when the screen can be shown and used. */
-export function isLive(online, status) {
-  return Boolean(online && status?.ready && status.device?.booted && !status.busy);
+/** 'starting' | 'stopping' | 'on' | 'off' for one simulator of the status. */
+export function stateOf(sim) {
+  if (sim.busy) return sim.busy;
+  return sim.booted ? 'on' : 'off';
 }

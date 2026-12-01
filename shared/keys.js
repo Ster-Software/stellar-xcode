@@ -1,4 +1,5 @@
-// Browser key events -> USB HID usage codes, for typing into the simulator.
+// Browser key events (and plain characters) -> USB HID usage codes, for typing into a simulator: the panel's keys and
+// an agent's text (lib/sim/input.mjs) both go through here.
 const SHIFT = 225;
 const LETTER_A = 4;
 const DIGIT_1 = 30;

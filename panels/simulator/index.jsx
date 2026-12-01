@@ -1,83 +1,176 @@
-// A real iOS Simulator, headless, in a panel of the simulator extension. The bridge runs in the extension's own
-// process (main.mjs, lib/server.mjs); this panel asks it where.
+// One of the user's simulators, headless, in a panel of its own (panels.open with instance and props { udid }), as the
+// Android emulators: its live screen in Stellar's DeviceScreen (an iPhone with its frame and side buttons, the others
+// in a plain bezel), touches and typing passed on, Home, Lock and Light/Dark under it, and its log beside it. The
+// simulators run in the extension's own process, the same for every window.
 import { useEffect, useState } from 'react';
-import { useExtension, usePanelEvent } from 'stellar';
-import { call, isLive, sayGoodbye, setBridge, useBridge } from '../../shared/api.js';
-import { LiveScreen } from './LiveScreen.jsx';
-import { DEFAULT_SCREEN, PhoneFrame } from './PhoneFrame.jsx';
-import { ErrorBar, PlayOverlay } from './PlayOverlay.jsx';
+import { useExtension, usePanelEvent, usePanelState, useStellar, useSubtitle, useT } from 'stellar';
+import { Button, DeviceScreen, Empty, Icon, IconButton, ListRow, Resizer } from 'stellar/ui';
+import { call, sayGoodbye, setBridge, stateOf, streamUrl, useSimulators } from '../../shared/api.js';
+import { kindIcon } from '../../shared/kinds.js';
+import { useSimulatorInput } from './input.js';
+import { DEFAULT_SCREEN, FRAME_ROOM, PhoneFrame, screenRadius } from './PhoneFrame.jsx';
+import { ErrorBar, PlayOverlay } from './Overlay.jsx';
 import { SetupCheck } from './SetupCheck.jsx';
+import { screenShape } from './shape.js';
+import { Logs } from './Logs.jsx';
+import { NewSimulator } from '../../sidebar/NewSimulator.jsx';
+import { useCreateSimulator } from '../../sidebar/Simulators.jsx';
 
-function screenPoints(status) {
-  const screen = status?.screen;
-  return screen?.width_points ? { width: screen.width_points, height: screen.height_points } : DEFAULT_SCREEN;
+// The wizard is opened with stellar.openDialog, which asks this file for it by name.
+export { NewSimulator };
+
+/** The log's width beside the screen, at first and at least. */
+const LOG_WIDTH = 420;
+const LOG_MIN = 240;
+
+/** The bridge's address from the extension; its error when it doesn't start. */
+function useBridgeAddress() {
+  const extension = useExtension();
+  const [error, setError] = useState(null);
+  useEffect(() => { extension.call('bridge').then(({ url }) => setBridge(url), (e) => setError(e.message)); }, [extension]);
+  return error;
 }
 
-export default function Simulator() {
+/** Opened without a simulator (from Stellar's + menu): the simulators to choose from, or a new one; this panel becomes it. */
+function NoneChosen() {
+  const t = useT();
   const extension = useExtension();
-  const [bridgeError, setBridgeError] = useState(null);
-  useEffect(() => { extension.call('bridge').then(({ url }) => setBridge(url), (e) => setBridgeError(e.message)); }, [extension]);
-  const { online, status, refresh } = useBridge();
+  const stellar = useStellar();
+  const bridgeError = useBridgeAddress();
+  const [error, setError] = useState(null);
+  const { online, status } = useSimulators();
+  // The chosen (or new) simulator in this panel, the same tab; then it starts here.
+  const showHere = async (udid, name) => {
+    await stellar.setInstance?.({ instance: udid, props: { udid }, title: name });
+    await extension.call('start', { udid });
+  };
+  const create = useCreateSimulator(undefined, showHere);
+  if (bridgeError) return <Empty>{bridgeError}</Empty>;
+  if (!status) return null;
+  if (!status.ready) return <div className="h-full overflow-auto"><SetupCheck online={Boolean(online)} status={status} /></div>;
+  const start = (sim) => showHere(sim.udid, sim.name).catch((e) => setError(e.message));
+  const sims = status.simulators || [];
+  return (
+    <Empty>
+      <div className="flex w-full max-w-80 flex-col items-center gap-3 text-center">
+        <div className="flex flex-col gap-1">
+          <strong>{t(sims.length ? 'sim.noneChosen.title' : 'sim.noneYet.title')}</strong>
+          <p className="text-sm text-muted-foreground">{t(sims.length ? 'sim.noneChosen.text' : 'sim.noneYet.text')}</p>
+        </div>
+        {sims.length > 0 && (
+          <div className="flex max-h-96 w-full flex-col gap-1 overflow-auto text-left">
+            {sims.map((sim) => (
+              <ListRow key={sim.udid} variant="tile" onClick={() => start(sim)}>
+                <Icon name={kindIcon(sim.kind)} size={14} />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate text-foreground">{sim.name}</span>
+                  <span className="truncate text-xs">{sim.os}</span>
+                </span>
+                <Icon name={sim.booted ? 'CircleCheck' : 'Play'} size={14} className={sim.booted ? 'text-success' : undefined} />
+              </ListRow>
+            ))}
+          </div>
+        )}
+        <Button variant={sims.length ? 'outline' : 'default'} icon="Plus" onClick={create}>{t('sim.new')}</Button>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+      </div>
+    </Empty>
+  );
+}
+
+export default function Simulator({ udid = null }) {
+  if (!udid) return <NoneChosen />;
+  return <SimulatorScreen udid={udid} />;
+}
+
+function SimulatorScreen({ udid }) {
+  const t = useT();
+  const bridgeError = useBridgeAddress();
+  const { online, status, refresh } = useSimulators();
+  const sim = status?.simulators?.find((s) => s.udid === udid);
+  // The tab says which model and OS it is (its title is the simulator's name); undefined until known, so it doesn't jump.
+  useSubtitle(sim ? (sim.name === sim.model ? sim.os : `${sim.model} · ${sim.os}`) : undefined);
+  const screen = sim?.screen || DEFAULT_SCREEN;
+  const input = useSimulatorInput(udid, screen);
   const [error, setError] = useState(null);
   const [starting, setStarting] = useState(false);
-  // A hidden panel can lose its picture connection: reconnect as soon as it is shown again.
-  // (Not on focus: a tap on the screen focuses the panel, and reconnecting would cut through it.)
+  const [showLog, setShowLog] = usePanelState('log', false);
+  const [logWidth, setLogWidth] = usePanelState('logWidth', LOG_WIDTH);
+  // A hidden panel can lose its picture: reconnect as soon as it is shown again. (Not on focus: a tap on the screen
+  // focuses the panel, and reconnecting would cut through it.)
   const [connection, setConnection] = useState(0);
-  const reconnect = () => setConnection((n) => n + 1);
-  usePanelEvent('show', reconnect);
-  // Closing the panel stops the bridge and the simulator, after a grace period: Stellar also unloads the panel
-  // behind another tab or on a reload, and coming back within that time keeps everything running.
+  usePanelEvent('show', () => setConnection((n) => n + 1));
+  // Closing the tab shuts the simulator down at once (main.mjs, panels.onClose). The panel unloading otherwise (its
+  // window closed, an older Stellar) says goodbye: it stops, when Stellar started it, unless it comes back in time.
   useEffect(() => {
-    window.addEventListener('pagehide', sayGoodbye);
-    return () => window.removeEventListener('pagehide', sayGoodbye);
-  }, []);
+    const bye = () => sayGoodbye(udid);
+    window.addEventListener('pagehide', bye);
+    return () => window.removeEventListener('pagehide', bye);
+  }, [udid]);
 
-  if (online === undefined && !bridgeError) return null;
-  if (!online || !status?.ready) {
-    return (
-      <div style={{ height: '100%', overflow: 'auto' }}>
-        <SetupCheck online={Boolean(online)} status={status} bridgeError={bridgeError} />
-      </div>
-    );
-  }
+  if (bridgeError) return <Empty>{bridgeError}</Empty>;
+  if (online === undefined) return null;
+  if (!online || !status?.ready) return <div className="h-full overflow-auto"><SetupCheck online={Boolean(online)} status={status} bridgeError={bridgeError} /></div>;
+  if (!sim) return <Empty>{t('sim.gone')}</Empty>;
 
-  const live = isLive(online, status);
-  const busy = status.busy ?? (starting ? 'opstarten' : null);
-  const act = async (path, body) => {
-    setError(null);
-    try {
-      await call(path, body);
-      refresh();
-    } catch (e) {
-      setError(e.message);
-    }
-  };
+  const state = stateOf(sim);
+  const live = state === 'on';
+  const busy = sim.busy ?? (starting ? 'starting' : null);
+  const fail = (e) => setError(e?.message || String(e));
+  const act = (path, body = {}) => call(path, { udid, ...body }).then(refresh, fail);
   const play = async () => {
     setError(null);
     setStarting(true);
     try {
-      await call('/boot', {});
+      await call('/start', { udid });
       refresh();
     } catch (e) {
-      setError(e.message);
+      fail(e);
     } finally {
       setStarting(false);
     }
   };
+  const phone = sim.kind === 'phone';
+  const shape = phone
+    ? { radius: screenRadius(screen.width), bezel: FRAME_ROOM, frame: (geometry) => <PhoneFrame {...geometry} onButton={live ? (button) => act('/button', { button }) : undefined} /> }
+    : screenShape(sim.kind, screen);
+  const dark = sim.appearance === 'dark';
+
+  // The log's button in the top right corner: on the screen while the log is shut, at the end of the log's bar when open.
+  const logToggle = <IconButton icon="Terminal" size="sm" title={t('sim.log')} tooltip={false} active={showLog} onClick={() => setShowLog(!showLog)} />;
 
   return (
-    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <PhoneFrame
-        screen={screenPoints(status)}
-        onButton={live ? (button) => act('/button', { button }) : undefined}
-        overlay={(
-          <>
-            {!live && <PlayOverlay busy={busy} boot={status.boot} onPlay={play} />}
-            <ErrorBar message={error} onClose={() => setError(null)} />
-          </>
-        )}>
-        {live && <LiveScreen key={`${status.device.udid}-${status.stream}-${connection}`} udid={status.device.udid} screen={screenPoints(status)} onError={setError} />}
-      </PhoneFrame>
+    <div data-panel-edge className="flex min-h-0 flex-1">
+      <div className="relative flex min-w-0 flex-1 flex-col">
+        {!showLog && <div className="absolute top-2 right-2 z-10">{logToggle}</div>}
+        <DeviceScreen
+          {...shape}
+          src={live ? `${streamUrl(udid, status.stream)}&c=${connection}` : null}
+          screen={screen}
+          onTouch={live ? input.onTouch : undefined}
+          onKey={live ? (event) => input.onKey(event, fail) : undefined}
+          onError={fail}
+          overlay={(
+            <>
+              {!live && <PlayOverlay busy={busy} boot={sim.boot} onPlay={play} />}
+              <ErrorBar message={error} onClose={() => setError(null)} />
+            </>
+          )}
+        />
+        <div className="flex flex-none items-center justify-center gap-1 pb-2">
+          <IconButton icon="Circle" size="sm" title={t('sim.home')} tooltip={false} disabled={!live} onClick={() => act('/button', { button: 'HOME' })} />
+          <IconButton icon="Lock" size="sm" title={t('sim.lock')} tooltip={false} disabled={!live} onClick={() => act('/button', { button: 'LOCK' })} />
+          <IconButton icon={dark ? 'Sun' : 'Moon'} size="sm" title={t(dark ? 'sim.light' : 'sim.dark')} tooltip={false} disabled={!live || !sim.appearance}
+            onClick={() => act('/appearance', { appearance: dark ? 'light' : 'dark' })} />
+        </div>
+      </div>
+      {showLog && (
+        <div className="relative flex-none border-l border-border" style={{ width: logWidth }}>
+          <Resizer axis="x" size={logWidth} className="-left-1 right-auto"
+            onResize={(start, delta) => setLogWidth(Math.max(LOG_MIN, start - delta))} onReset={() => setLogWidth(LOG_WIDTH)} />
+          <Logs udid={udid} actions={logToggle} />
+        </div>
+      )}
     </div>
   );
 }

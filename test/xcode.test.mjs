@@ -98,6 +98,10 @@ test('run script: install and launch per destination kind', () => {
   assert.match(sim, /simctl boot 'SIM-1'/);
   assert.match(sim, /simctl install 'SIM-1' '\/dd\/App.app'/);
   assert.match(sim, /simctl launch --console-pty --terminate-running-process 'SIM-1' 'nl.x.app'/);
+  // In Stellar's own panel the simulator starts there: the tab waits for it and leaves Simulator.app closed.
+  const inPanel = taskScript({ ...BASE, action: 'run', destination: { platform: 'iOS Simulator', id: 'SIM-1' }, app, inPanel: true });
+  assert.match(inPanel, /simctl bootstatus 'SIM-1'/);
+  assert.doesNotMatch(inPanel, /open -a Simulator|simctl boot 'SIM-1'/);
   const device = taskScript({ ...BASE, action: 'run', destination: { platform: 'iOS', id: '0000-DEV' }, app });
   assert.match(device, /devicectl device install app --device '0000-DEV' '\/dd\/App.app'/);
   assert.match(device, /devicectl device process launch --console --terminate-existing --device '0000-DEV' 'nl.x.app'/);

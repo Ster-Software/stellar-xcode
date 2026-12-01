@@ -1,59 +1,89 @@
-// The Xcode extension (was Stellar's own Xcode tab, together with the iOS Simulator extension): build, run, test,
-// clean and archive an Xcode project in a terminal tab (a task that knows what it is, also when reopened), the
-// archives with an upload to App Store Connect, and a real iOS Simulator, headless, in a panel. Its sidebar has both;
-// its icon shows a dot while a simulator is on.
+// The Xcode extension (was Stellar's own Xcode tab, together with the iOS Simulator extension), set up as the Android
+// extension: build, run, test, clean and archive an Xcode project in a terminal tab (a task that knows what it is, also
+// when reopened), the archives with an upload to App Store Connect, and the user's own simulators (Xcode's), headless,
+// each in a panel of its own, the same for every project and window. Its icon shows a dot while one runs.
 import { execFile } from 'node:child_process';
 import path from 'node:path';
 import { activityBar, chats, commands, i18n, notify, panels, sidebar, storage, terminal } from 'stellar/extension';
+import { openSimulatorPanel, prepareRun, startInPanel } from './lib/simPanel.mjs';
 import * as xcode from './lib/xcode.mjs';
 import { trackAction } from './lib/status.mjs';
 import { runAction } from './lib/actions.mjs';
+import { listDevices } from './lib/devices.mjs';
+import * as simulators from './lib/sim/controller.mjs';
 import { startBridge, stopBridge } from './lib/sim/server.mjs';
+import { forgetRuntimes, listRuntimes } from './lib/sim/sim.mjs';
+import { followSimulators } from './lib/simStatus.mjs';
 
-const STATUS_POLL_MS = 3000;
+const PLATFORMS = ['iOS', 'watchOS', 'tvOS', 'visionOS'];
 
 /** The project of the window a handler runs for; an error without one. */
 function rootOf(context) {
   const root = context?.project?.root;
-  if (!root) throw new Error('Open eerst een project.');
+  if (!root) throw new Error(i18n.t('openProject'));
   return root;
 }
 
-// The simulator's bridge starts the first time the panel or the sidebar needs it.
-let bridge = null;
-let poll = null;
-async function ensureBridge(log) {
-  if (!bridge) {
-    bridge = startBridge().then(({ url, own }) => {
-      log(own ? `Simulator-bridge gestart op ${url}` : `Er draaide al een simulator-bridge op ${url}; die wordt gebruikt.`);
-      followSimulator(url);
-      return url;
-    }, (error) => {
-      bridge = null;
-      throw error;
-    });
-  }
-  return bridge;
+/** Where the panels' pictures come from: the local server, started the first time it is asked. */
+async function bridge(log) {
+  const { url, own } = await startBridge();
+  if (!own) log(`Er draaide al een simulator-server op ${url}; die wordt gebruikt.`);
+  return { url };
 }
 
-/** The icon follows the simulator: a dot while one is on, pulsing while it starts or stops. */
-function followSimulator(url) {
-  let last = null;
-  clearInterval(poll);
-  poll = setInterval(async () => {
-    const status = await fetch(`${url}/status`, { signal: AbortSignal.timeout(2000) }).then((r) => r.json()).then((j) => j.data, () => null);
-    const state = { booted: Boolean(status?.device?.booted), busy: status?.busy || null };
-    if (JSON.stringify(state) === JSON.stringify(last)) return;
-    last = state;
-    activityBar.update({ state }, { window: 'all' }).catch(() => {});
-  }, STATUS_POLL_MS);
+/** A new simulator from the wizard ({ name, type, runtime }): made, then started in its own panel. */
+async function create(spec) {
+  return startInPanel(await simulators.make(spec));
+}
+
+/**
+ * A new simulator whose OS isn't installed yet ({ name, type, platform }): the newest of that platform downloaded in a
+ * terminal tab (where its progress shows), then the simulator made with it and started in its panel.
+ */
+async function downloadAndCreate({ name, type, platform }) {
+  if (!PLATFORMS.includes(platform)) throw new Error(`Onbekend platform: ${platform}`);
+  const started = await terminal.run(`xcodebuild -downloadPlatform ${platform}`, { title: i18n.t('downloading', { name: platform }) });
+  if (!started?.terminal) return false;
+  const ended = terminal.onExit(started.terminal, async ({ exitCode }) => {
+    ended.dispose();
+    if (exitCode !== 0) {
+      await notify.error({ title: i18n.t('downloadFailed', { name: platform }), body: i18n.t('downloadFailedText') });
+      return;
+    }
+    forgetRuntimes();
+    const runtime = (await listRuntimes()).find((r) => r.platform === platform && r.models.includes(type));
+    if (!runtime) {
+      await notify.error({ title: i18n.t('downloadFailed', { name: platform }), body: i18n.t('noRuntimeAfter') });
+      return;
+    }
+    await create({ name, type, runtime: runtime.id }).catch((error) => notify.error({ title: i18n.t('sim.new'), body: error.message }));
+  });
+  return true;
 }
 
 export async function activate(context) {
-  // Xcode and the iOS Simulator are macOS only; elsewhere the icon stays away.
+  // Xcode and the simulators are macOS only; elsewhere the icon stays away.
   if (process.platform !== 'darwin') await activityBar.update({ visible: false }, { window: 'all' });
-  const bridgeUrl = () => ensureBridge(context.log);
-  const openSimulator = () => panels.open('simulator');
+  else context.subscriptions.push(followSimulators());
+  // ⌘P "Simulator: openen": the panel of the simulator used last (or that runs); without simulators the sidebar.
+  const openSimulator = async () => {
+    const udid = await simulators.defaultSimulator().catch(() => null);
+    if (!udid) { await sidebar.show(); return false; }
+    return openSimulatorPanel(udid);
+  };
+  // What the sidebar and the simulator panel both ask: the server, starting and making simulators, the wizard's lists.
+  const simulatorHandlers = {
+    bridge: () => bridge(context.log),
+    start: ({ udid }) => startInPanel(String(udid || '')),
+    create,
+    // Only made (the empty panel it was made from becomes its panel, then starts it).
+    make: (spec) => simulators.make(spec),
+    downloadAndCreate,
+    hardware: () => simulators.hardware(),
+    freeName: ({ base }) => simulators.freeName(String(base || 'Simulator').slice(0, 70)),
+    openPanel: ({ udid } = {}) => (udid ? openSimulatorPanel(String(udid)) : openSimulator()),
+    failed: ({ title, message }) => notify.error({ title, body: String(message || '').slice(-400) }),
+  };
 
   context.subscriptions.push(
     // A tab of an Xcode action: the command is made here each time it starts (projects, schemes and teams checked).
@@ -74,7 +104,9 @@ export async function activate(context) {
         await storage.project.set('choices', next);
         return next;
       },
-      run: async ({ task }) => {
+      run: async ({ task: asked }) => {
+        // Run on a simulator: in its own panel, started there.
+        const task = await prepareRun(asked);
         const title = task.action === 'upload' ? `upload ${task.scheme}` : `${task.action} ${task.scheme}`;
         const started = await terminal.runTask('xcode', task, { title, icon: 'Hammer' });
         // While it runs, and how it ended, in the status bar.
@@ -88,12 +120,13 @@ export async function activate(context) {
         execFile('/usr/bin/open', [target], (error) => (error ? reject(error) : resolve(true)));
       }),
       installFormatter: () => terminal.run('brew install xcbeautify', { title: 'xcbeautify installeren' }),
-      failed: ({ title, message }) => notify.error({ title, body: String(message || '').slice(-400) }),
-      // Simulator
-      bridge: async () => ({ url: await bridgeUrl() }),
-      openPanel: openSimulator,
+      // Devices
+      devices: () => listDevices(),
+      ...simulatorHandlers,
     }),
-    panels.handle('simulator', { bridge: async () => ({ url: await bridgeUrl() }) }),
+    panels.handle('simulator', simulatorHandlers),
+    // The simulator's tab closed: it shuts down (a tab that only went behind another keeps it running).
+    ...(panels.onClose ? [panels.onClose('simulator', ({ instance }) => (instance ? simulators.shutdown(instance) : undefined))] : []),
     // /xcode-build in a chat: build with the sidebar's choices (a scheme after it overrules), and the result with the
     // last lines into that chat, so its agent can act on the errors.
     commands.register('xcode.buildInChat', async ({ chat, text = '' } = {}, ctx) => {
@@ -103,15 +136,13 @@ export async function activate(context) {
     }),
     commands.register('xcode.simulator', openSimulator),
     commands.register('xcode.simulatorShutdown', async () => {
-      const url = await bridgeUrl();
-      const json = await fetch(`${url}/shutdown`, { method: 'POST' }).then((r) => r.json()).catch(() => ({ ok: false }));
-      if (!json.ok) throw new Error(json.error || 'Afsluiten mislukt.');
-      await notify({ title: 'iOS Simulator', body: 'De simulator is uit.' });
+      await simulators.shutdownOwn();
+      await notify({ title: 'Simulator', body: i18n.t('simulatorsOff') });
     }),
   );
 }
 
 export async function deactivate() {
-  clearInterval(poll);
+  // The simulators keep running: they survive a restart of the extension, and their panels pick them up again.
   await stopBridge();
 }

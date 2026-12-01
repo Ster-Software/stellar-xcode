@@ -1,7 +1,7 @@
-// The phone around the screen, as in the React version (src/iphone/DeviceFrame.tsx, measured from a Simulator
-// window): black glass band, graphite rim with a light outer edge, antenna gaps and the side buttons. Built at
-// 1:1 in points and scaled to fit the space it gets. The side and volume buttons press the simulator's buttons.
-import { useEffect, useRef, useState } from 'react';
+// The iPhone around the simulator's screen, as in the React version (src/iphone/DeviceFrame.tsx, measured from a
+// Simulator window): black glass band, graphite rim with a light outer edge, antenna gaps and the side buttons, which
+// press the simulator's buttons. Drawn by Stellar's DeviceScreen (its `frame`) at 1:1 in points with the screen at
+// (0, 0), and scaled with it; the screen, touches and keys are DeviceScreen's.
 import { useT } from 'stellar';
 
 /** iPhone 17 screen, in points; used until the bridge reports the real one. */
@@ -26,30 +26,17 @@ const FRAME = {
 
 /** Display corner radius per screen width in points (device.ts); other screens get the iPhone 17's proportion. */
 const SCREEN_RADIUS = { 402: 55, 420: 60, 440: 62 };
-const screenRadius = (width) => SCREEN_RADIUS[width] ?? (55 / 402) * width;
+export const screenRadius = (width) => SCREEN_RADIUS[width] ?? (55 / 402) * width;
 
 const OUTER = FRAME.border + FRAME.rim;
-/** Room around the screen: the frame plus the buttons at full hover depth. */
-const EXTRA = OUTER + FRAME.buttonHoverDepth;
-const MARGIN = 8;
+/** Room the phone needs around the screen: the frame plus the buttons at full hover depth (DeviceScreen's `bezel`). */
+export const FRAME_ROOM = OUTER + FRAME.buttonHoverDepth;
 
 // The side buttons: pushed back under the rim at rest (--rest), out on hover or focus, pressed in a pixel on a click.
 const BUTTON = 'absolute border-0 bg-[#2c2c2c] p-0 shadow-[inset_0_0_0_0.5px_#141414] translate-x-(--rest) transition-[translate] duration-120 ease-out';
 const SIDE = { left: 'rounded-l-[1.5px]', right: 'rounded-r-[1.5px]' };
 const PRESSABLE = 'cursor-pointer outline-none hover:translate-x-0 focus-visible:translate-x-0 active:duration-40';
 const PRESSED = { left: 'active:translate-x-px', right: 'active:-translate-x-px' };
-
-function useSize(ref) {
-  const [size, setSize] = useState({ width: 0, height: 0 });
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return undefined;
-    const observer = new ResizeObserver(([entry]) => setSize({ width: entry.contentRect.width, height: entry.contentRect.height }));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [ref]);
-  return size;
-}
 
 function antennas(width, height) {
   const { antennaInset: a, antennaWidth: aw, rim } = FRAME;
@@ -78,44 +65,19 @@ function FrameButton({ spec, onButton }) {
 }
 
 /**
- * children: the screen content, laid out in points and scaled with the phone.
- * overlay: shown over the screen at the panel's own size (readable text and buttons however small the phone is);
- * it lets clicks through except where its own elements set pointerEvents: 'auto'.
+ * The phone for DeviceScreen's `frame`: `frame={(geometry) => <PhoneFrame {...geometry} onButton={…} />}`.
  * onButton(name) gets 'LOCK', 'VOLUME_UP' or 'VOLUME_DOWN'; without it the buttons are only drawn.
  */
-export function PhoneFrame({ screen = DEFAULT_SCREEN, onButton, overlay, children }) {
-  const box = useRef(null);
-  const size = useSize(box);
-  const { width, height } = screen;
-  const radius = screenRadius(width);
-  const scale = Math.max(0, Math.min((size.width - MARGIN * 2) / (width + EXTRA * 2), (size.height - MARGIN * 2) / (height + EXTRA * 2)));
-
+export function PhoneFrame({ width, height, radius, onButton }) {
   return (
-    <div ref={box} style={{ position: 'relative', flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      {scale > 0 && (
-        <div style={{ position: 'relative', width: (width + EXTRA * 2) * scale, height: (height + EXTRA * 2) * scale, flex: 'none' }}>
-          <div style={{ position: 'absolute', left: EXTRA * scale, top: EXTRA * scale, width, height, transform: `scale(${scale})`, transformOrigin: '0 0' }}>
-            {FRAME.buttons.map((spec) => <FrameButton key={spec.kind} spec={spec} onButton={onButton} />)}
-            <div aria-hidden style={{
-              position: 'absolute', inset: -OUTER, borderRadius: radius + OUTER, background: '#2c2c2c',
-              boxShadow: `inset 0 0 0 0.5px #4d4d4d, inset 0 0 0 ${FRAME.rimHighlight}px #747474, 0 30px 80px rgba(0, 0, 0, 0.35)`,
-            }} />
-            {antennas(width, height).map((style, i) => <span key={i} aria-hidden style={{ position: 'absolute', background: '#1e1e1e', ...style }} />)}
-            <div aria-hidden style={{ position: 'absolute', inset: -FRAME.border, borderRadius: radius + FRAME.border, background: '#000' }} />
-            <div style={{ position: 'absolute', inset: 0, borderRadius: radius, overflow: 'hidden', background: '#000' }}>
-              {children}
-            </div>
-          </div>
-          {overlay && (
-            <div style={{
-              position: 'absolute', left: EXTRA * scale, top: EXTRA * scale, width: width * scale, height: height * scale,
-              borderRadius: radius * scale, overflow: 'hidden', pointerEvents: 'none',
-            }}>
-              {overlay}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <>
+      {FRAME.buttons.map((spec) => <FrameButton key={spec.kind} spec={spec} onButton={onButton} />)}
+      <div aria-hidden style={{
+        position: 'absolute', inset: -OUTER, borderRadius: radius + OUTER, background: '#2c2c2c',
+        boxShadow: `inset 0 0 0 0.5px #4d4d4d, inset 0 0 0 ${FRAME.rimHighlight}px #747474, 0 30px 80px rgba(0, 0, 0, 0.35)`,
+      }} />
+      {antennas(width, height).map((style, i) => <span key={i} aria-hidden style={{ position: 'absolute', background: '#1e1e1e', ...style }} />)}
+      <div aria-hidden style={{ position: 'absolute', inset: -FRAME.border, borderRadius: radius + FRAME.border, background: '#000' }} />
+    </>
   );
 }
