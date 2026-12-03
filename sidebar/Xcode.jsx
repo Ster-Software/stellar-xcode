@@ -1,23 +1,27 @@
 // The Xcode part of the sidebar (was Stellar's own Xcode tab): pick project, scheme, configuration, team and
 // destination, then Run, Build, Test, Clean or Archive in a terminal tab; and the archives of the scheme, each with its
 // details and an upload to App Store Connect. The main code (main.mjs, lib/xcode.mjs) does the work.
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useDialog, useExtension, useStellar, useT } from 'stellar';
 import { Button, Icon, IconButton, Select } from 'stellar/ui';
+import { ActionField } from './ActionField.jsx';
 
 const TASKS = [
+  { action: 'run', label: 'Run', icon: 'Play' },
   { action: 'build', label: 'Build', icon: 'Hammer' },
   { action: 'test', label: 'Test', icon: 'Flask' },
   { action: 'clean', label: 'Clean', icon: 'Broom' },
   { action: 'archive', label: 'Archive', icon: 'Archive', titleKey: 'archiveTitle' },
 ];
 const destKey = (d) => d.id || `generic:${d.platform}`;
+const optionLabel = (d) => `${d.name}${d.os ? ` (${d.os})` : ''}`;
 const pick = (list, chosen, preferred) => (list?.includes(chosen) ? chosen : list?.includes(preferred) ? preferred : list?.[0] || null);
 
-/** An iPhone simulator by default: the usual first choice in Xcode too. */
+/** A real iPhone or iPad Xcode reaches by default, else an iPhone simulator (Xcode's usual first choice). */
 function defaultDestination(list) {
   const concrete = list.filter((d) => !d.generic);
-  return concrete.find((d) => d.platform === 'iOS Simulator' && /^iPhone/.test(d.name)) || concrete[0] || list[0] || null;
+  return concrete.find((d) => d.platform === 'iOS')
+    || concrete.find((d) => d.platform === 'iOS Simulator' && /^iPhone/.test(d.name)) || concrete[0] || list[0] || null;
 }
 
 const GROUPS = [
@@ -104,16 +108,18 @@ export function useXcodeSections() {
     return () => clearInterval(timer);
   }, [scheme, archives.reload]);
   useEffect(() => { if (schemes.error) failed(t('schemesFailed'))({ message: schemes.error }); }, [schemes.error]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (destinations.error) failed(t('destinationsFailed'))({ message: destinations.error }); }, [destinations.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const groups = useMemo(() => GROUPS.map(([heading, test]) => ({
-    heading: t(heading), options: list.filter(test).map((d) => ({ value: destKey(d), label: `${d.name}${d.os ? ` (${d.os})` : ''}` })),
-  })), [list, t]);
+  // The destinations as menu rows, under a heading per group (devices, simulators, any device).
+  const destinationItems = GROUPS.flatMap(([heading, test]) => {
+    const rows = list.filter(test).map((d) => ({ label: optionLabel(d), chevron: false, checked: destKey(d) === destKey(destination || {}), onClick: () => choose({ destination: destKey(d) }) }));
+    return rows.length ? [{ heading: t(heading) }, ...rows] : [];
+  });
 
   if (!info.data || !projects.length) return null;
   const ready = Boolean(scheme && configuration && destination);
   const start = (action) => extension.call('run', { task: { action, project, scheme, configuration, destination, team: team || null } }).catch(failed(action));
   const current = projects.find((p) => p.path === project);
+  const task = TASKS.find((x) => x.action === choices.action) || TASKS[0];
 
   const build = {
     id: 'build',
@@ -149,19 +155,18 @@ export function useXcodeSections() {
                 options={[{ value: '', label: t('projectTeam') }, ...teams.data.map((x) => ({ value: x.id, label: `${x.name} (${x.id})` }))]} />
             </Field>
           )}
-          <Field label={<>{t('destination')} <IconButton size="sm" icon="RotateCw" iconSize={11} title={t('refreshDevices')} tooltip={false} disabled={!scheme || destinations.loading} onClick={destinations.reload} /></>}>
-            {destinations.error ? <div className="text-[12px] whitespace-pre-wrap text-destructive">{t('destinationsError')}{'\n'}{destinations.error}</div>
-              : scheme && !destinations.loading && !list.length ? <div className="text-[12px] whitespace-pre-wrap text-destructive">{t('noDestinations', { scheme })}</div>
-                : <Select label={t('destination')} block className="w-full text-left" disabled={!list.length} value={destination ? destKey(destination) : ''} options={groups}
-                  onChange={(key) => choose({ destination: key })} />}
+          <Field label={t('destination')}>
+            <ActionField icon="RotateCw" iconLabel={t('refreshDevices')} iconDisabled={!scheme || destinations.loading} onIcon={destinations.reload}
+              menuLabel={t('destination')} items={destinationItems}
+              label={destinations.error ? t('destinationsError') : !list.length && scheme && !destinations.loading ? t('noDestinations', { scheme }) : destination ? optionLabel(destination) : ''}
+              tone={destinations.error || (scheme && !destinations.loading && !list.length) ? 'destructive' : undefined} />
           </Field>
         </div>
-        <div className="flex flex-wrap gap-1.5 [&_[data-slot=button]]:h-7 [&_[data-slot=button]]:px-2.5 [&_[data-slot=button]]:text-[12.5px]">
-          <Button variant="default" icon="Play" disabled={!ready || destination.generic} title={destination?.generic ? t('pickDevice') : undefined} onClick={() => start('run')}>Run</Button>
-          {TASKS.map((task) => (
-            <Button variant="outline" key={task.action} icon={task.icon} disabled={!ready} title={task.titleKey ? t(task.titleKey) : undefined} onClick={() => start(task.action)}>{task.label}</Button>
-          ))}
-        </div>
+        {/* The icon in front does the action, the rest of the field picks it. */}
+        <ActionField icon={task.icon} iconLabel={task.label} iconDisabled={!ready || (task.action === 'run' && destination.generic)}
+          iconTitle={task.action === 'run' && destination?.generic ? t('pickDevice') : undefined} onIcon={() => start(task.action)}
+          menuLabel={t('action')} label={task.label}
+          items={TASKS.map((x) => ({ label: x.label, description: x.titleKey ? t(x.titleKey) : undefined, chevron: false, checked: x.action === task.action, onClick: () => choose({ action: x.action }) }))} />
         {formatter.data === false && (
           <div className="mt-3 flex gap-[9px] rounded-lg bg-muted px-[11px] py-2.5 text-[12px]">
             <Icon name="Sparkles" size={14} className="mt-px shrink-0 text-foreground" />

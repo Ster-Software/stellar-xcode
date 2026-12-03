@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import './helpers/stellarShim.mjs';
 
 const {
-  findProjects, projectInfo, parseWorkspaceRefs, parseDestinations, destinationArg, archivePathFor, taskScript,
+  findProjects, projectInfo, parseWorkspaceRefs, parseDestinations, destinationsFrom, destinationArg, archivePathFor, taskScript,
   listArchives, resolveArchive, uploadScript, parseTeams, teamArgs,
 } = await import('../lib/xcode.mjs');
 
@@ -63,6 +63,19 @@ test('parses available destinations and skips ineligible or unaddressable ones',
   ]);
   assert.equal(list[4].os, '26.5');
   assert.equal(parseDestinations('xcodebuild: error: something else'), null);
+});
+
+const WATCH_INELIGIBLE = `
+	Ineligible destinations for the "Chronisk" scheme:
+		{ platform:watchOS Simulator, arch:arm64, id:A0A737F1-2811-40FF-A36D-C187928A4B5F, OS:27.2, name:Apple Watch Series 12 (42mm), error:Apple Watch Series 12 (42mm)’s watchOS Simulator platform doesn’t match Chronisk.app’s supported platforms. }
+`;
+
+test('destinations: a failing exit still gives the list, ineligible lines are never the error', () => {
+  const failed = new Error('Command failed');
+  assert.equal(destinationsFrom({ stdout: SHOW_DESTINATIONS, stderr: WATCH_INELIGIBLE, error: failed }).length, 5);
+  assert.equal(destinationsFrom({ stdout: '', stderr: SHOW_DESTINATIONS + WATCH_INELIGIBLE, error: failed }).length, 5);
+  assert.throws(() => destinationsFrom({ stdout: '', stderr: WATCH_INELIGIBLE, error: failed }), (e) => !/watchOS/.test(e.message));
+  assert.throws(() => destinationsFrom({ stdout: '', stderr: 'xcodebuild: error: no scheme', error: failed }), /no scheme/);
 });
 
 test('destination arguments', () => {

@@ -2,7 +2,7 @@
   "name": "xcode",
   "publisher": "ster-software",
   "displayName": "Xcode",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Xcode-projecten bouwen, starten, testen en archiveren, uploaden naar App Store Connect, en je eigen simulators in Stellar Studio, elk in een eigen paneel met het log ernaast.",
   "icon": "icon.png",
   "repository": "Ster-Software/stellar-xcode",
