@@ -24,7 +24,7 @@ test('the Xcode extension: its manifest, icon, sidebar, simulator panel, skill a
     }
   }
   // Keys taken from a table (GROUPS, titleKey) too.
-  for (const key of ['devices', 'simulators', 'generic', 'archiveTitle', 'sim.volumeUp', 'sim.volumeDown', 'sim.sideButton']) used.add(key);
+  for (const key of ['devices', 'simulators', 'generic', 'archiveTitle']) used.add(key);
   // The boot phases the panel shows (lib/sim/sim.mjs BOOT_PHASES, and Creating while one is made), the kinds the wizard
   // lists and the states a row's spinner names.
   const { BOOT_PHASES, KINDS } = await import('../lib/sim/sim.mjs');

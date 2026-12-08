@@ -125,7 +125,7 @@ export function useXcodeSections() {
     id: 'build',
     title: t('build'),
     weight: 2,
-    actions: <IconButton size="sm" icon="ExternalLink" iconSize={12} title={t('openXcode')} tooltip={false} onClick={() => extension.call('open', { project })} />,
+    actions: <IconButton size="sm" icon="ExternalLink" title={t('openXcode')} tooltip={false} onClick={() => extension.call('open', { project })} />,
     children: (
       <div className="pt-1">
         <div className="flex items-center gap-2.5 [&>div]:min-w-0 [&>div]:flex-1 shrink-0 pt-1.5 pb-2.5">
@@ -139,7 +139,7 @@ export function useXcodeSections() {
                 options={projects.map((p) => ({ value: p.path, label: p.path }))} />
             </Field>
           )}
-          <Field label={<>Scheme <IconButton size="sm" icon="RotateCw" iconSize={11} title={t('refreshSchemes')} tooltip={false} disabled={schemes.loading} onClick={schemes.reload} /></>}>
+          <Field label={<>Scheme <IconButton size="sm" icon="RotateCw" title={t('refreshSchemes')} tooltip={false} disabled={schemes.loading} onClick={schemes.reload} /></>}>
             {schemes.error ? <div className="text-[12px] whitespace-pre-wrap text-destructive">{t('schemesError')}</div> : (
               <Select label="Scheme" block className="w-full text-left" value={scheme || ''} disabled={!schemes.data}
                 options={(schemes.data?.schemes || []).map((s) => ({ value: s, label: s }))} onChange={(value) => choose({ scheme: value })} />
@@ -150,7 +150,7 @@ export function useXcodeSections() {
               options={(schemes.data?.configurations || []).map((c) => ({ value: c, label: c }))} onChange={(value) => choose({ configuration: value })} />
           </Field>
           {teams.data?.length > 0 && (
-            <Field label={<>Team <IconButton size="sm" icon="RotateCw" iconSize={11} title={t('refreshTeams')} tooltip={false} disabled={teams.loading} onClick={teams.reload} /></>}>
+            <Field label={<>Team <IconButton size="sm" icon="RotateCw" title={t('refreshTeams')} tooltip={false} disabled={teams.loading} onClick={teams.reload} /></>}>
               <Select label="Team" block className="w-full text-left" value={team} onChange={(value) => choose({ team: value })}
                 options={[{ value: '', label: t('projectTeam') }, ...teams.data.map((x) => ({ value: x.id, label: `${x.name} (${x.id})` }))]} />
             </Field>
@@ -163,10 +163,12 @@ export function useXcodeSections() {
           </Field>
         </div>
         {/* The icon in front does the action, the rest of the field picks it. */}
-        <ActionField icon={task.icon} iconLabel={task.label} iconDisabled={!ready || (task.action === 'run' && destination.generic)}
-          iconTitle={task.action === 'run' && destination?.generic ? t('pickDevice') : undefined} onIcon={() => start(task.action)}
-          menuLabel={t('action')} label={task.label}
-          items={TASKS.map((x) => ({ label: x.label, description: x.titleKey ? t(x.titleKey) : undefined, chevron: false, checked: x.action === task.action, onClick: () => choose({ action: x.action }) }))} />
+        <Field label={t('action')}>
+          <ActionField icon={task.icon} iconLabel={task.label} iconDisabled={!ready || (task.action === 'run' && destination.generic)}
+            iconTitle={task.action === 'run' && destination?.generic ? t('pickDevice') : undefined} onIcon={() => start(task.action)}
+            menuLabel={t('action')} label={task.label}
+            items={TASKS.map((x) => ({ label: x.label, description: x.titleKey ? t(x.titleKey) : undefined, chevron: false, checked: x.action === task.action, onClick: () => choose({ action: x.action }) }))} />
+        </Field>
         {formatter.data === false && (
           <div className="mt-3 flex gap-[9px] rounded-lg bg-muted px-[11px] py-2.5 text-[12px]">
             <Icon name="Sparkles" size={14} className="mt-px shrink-0 text-foreground" />
@@ -187,7 +189,7 @@ export function useXcodeSections() {
     title: 'Archives',
     count: archives.data?.length,
     weight: 1,
-    actions: scheme && <IconButton size="sm" icon="RotateCw" iconSize={12} title={t('refreshArchives')} tooltip={false} disabled={archives.loading} onClick={archives.reload} />,
+    actions: scheme && <IconButton size="sm" icon="RotateCw" title={t('refreshArchives')} tooltip={false} disabled={archives.loading} onClick={archives.reload} />,
     children: !scheme ? <div className="p-4 text-center text-muted-foreground">{t('pickScheme')}</div> : (
       <>
         {archives.error && <div className="p-4 text-center text-muted-foreground">{t('archivesError')}</div>}

@@ -1,17 +1,16 @@
 // One of the user's simulators, headless, in a panel of its own (panels.open with instance and props { udid }), as the
-// Android emulators: its live screen in Stellar's DeviceScreen (an iPhone with its frame and side buttons, the others
-// in a plain bezel), touches and typing passed on, Home, Lock and Light/Dark under it, and its log beside it. The
+// Android emulators: its live screen in Stellar's DeviceScreen (in Stellar's case of the device, the side buttons
+// pressing the simulator's), touches and typing passed on, Home, Lock and Light/Dark under it, and its log beside it. The
 // simulators run in the extension's own process, the same for every window.
 import { useEffect, useState } from 'react';
 import { useExtension, usePanelEvent, usePanelState, useStellar, useSubtitle, useT } from 'stellar';
 import { Button, DeviceScreen, Empty, Icon, IconButton, ListRow, Resizer } from 'stellar/ui';
 import { call, sayGoodbye, setBridge, stateOf, streamUrl, useSimulators } from '../../shared/api.js';
 import { kindIcon } from '../../shared/kinds.js';
+import { rotated, rotationOf } from '../../shared/orientation.js';
 import { useSimulatorInput } from './input.js';
-import { DEFAULT_SCREEN, FRAME_ROOM, PhoneFrame, screenRadius } from './PhoneFrame.jsx';
 import { ErrorBar, PlayOverlay } from './Overlay.jsx';
 import { SetupCheck } from './SetupCheck.jsx';
-import { screenShape } from './shape.js';
 import { Logs } from './Logs.jsx';
 import { NewSimulator } from '../../sidebar/NewSimulator.jsx';
 import { useCreateSimulator } from '../../sidebar/Simulators.jsx';
@@ -22,6 +21,12 @@ export { NewSimulator };
 /** The log's width beside the screen, at first and at least. */
 const LOG_WIDTH = 420;
 const LOG_MIN = 240;
+/** iPhone 17 screen, in points; used until the bridge reports the real one. */
+const DEFAULT_SCREEN = { width: 402, height: 874 };
+/** DeviceScreen's device per kind of simulator (lib/devices.mjs). */
+const DEVICE_OF = { phone: 'iphone', tablet: 'tablet', watch: 'watch', tv: 'tv', vision: 'vision' };
+/** The simulator's button for a side button of DeviceScreen's case. */
+const SIM_BUTTON = { power: 'LOCK', volumeUp: 'VOLUME_UP', volumeDown: 'VOLUME_DOWN' };
 
 /** The bridge's address from the extension; its error when it doesn't start. */
 function useBridgeAddress() {
@@ -83,6 +88,27 @@ export default function Simulator({ udid = null }) {
   return <SimulatorScreen udid={udid} />;
 }
 
+/**
+ * The simulator's orientation while it runs: read once it is on, and `rotate(direction)` turns it (shown at once, then
+ * set; a failure turns it back and says why with `onError`).
+ */
+function useOrientation(udid, live, onError) {
+  const [orientation, setOrientation] = useState('PORTRAIT');
+  useEffect(() => {
+    if (!live) { setOrientation('PORTRAIT'); return undefined; }
+    let gone = false;
+    call(`/orientation?udid=${encodeURIComponent(udid)}`).then((data) => { if (!gone) setOrientation(data.orientation); }, () => {});
+    return () => { gone = true; };
+  }, [udid, live]);
+  const rotate = (direction) => {
+    const before = orientation;
+    const next = rotated(before, direction);
+    setOrientation(next);
+    call('/orientation', { udid, orientation: next }).catch((error) => { setOrientation(before); onError?.(error); });
+  };
+  return { orientation, rotate };
+}
+
 function SimulatorScreen({ udid }) {
   const t = useT();
   const bridgeError = useBridgeAddress();
@@ -91,7 +117,10 @@ function SimulatorScreen({ udid }) {
   // The tab says which model and OS it is (its title is the simulator's name); undefined until known, so it doesn't jump.
   useSubtitle(sim ? (sim.name === sim.model ? sim.os : `${sim.model} · ${sim.os}`) : undefined);
   const screen = sim?.screen || DEFAULT_SCREEN;
-  const input = useSimulatorInput(udid, screen);
+  const live = Boolean(sim) && stateOf(sim) === 'on';
+  // A failed turn says why in the panel's error bar (setError, below; called later, when it is there).
+  const turn = useOrientation(udid, live, (e) => setError(e?.message || String(e)));
+  const input = useSimulatorInput(udid, screen, turn.orientation, turn.rotate);
   const [error, setError] = useState(null);
   const [starting, setStarting] = useState(false);
   const [showLog, setShowLog] = usePanelState('log', false);
@@ -113,8 +142,7 @@ function SimulatorScreen({ udid }) {
   if (!online || !status?.ready) return <div className="h-full overflow-auto"><SetupCheck online={Boolean(online)} status={status} bridgeError={bridgeError} /></div>;
   if (!sim) return <Empty>{t('sim.gone')}</Empty>;
 
-  const state = stateOf(sim);
-  const live = state === 'on';
+
   const busy = sim.busy ?? (starting ? 'starting' : null);
   const fail = (e) => setError(e?.message || String(e));
   const act = (path, body = {}) => call(path, { udid, ...body }).then(refresh, fail);
@@ -130,10 +158,6 @@ function SimulatorScreen({ udid }) {
       setStarting(false);
     }
   };
-  const phone = sim.kind === 'phone';
-  const shape = phone
-    ? { radius: screenRadius(screen.width), bezel: FRAME_ROOM, frame: (geometry) => <PhoneFrame {...geometry} onButton={live ? (button) => act('/button', { button }) : undefined} /> }
-    : screenShape(sim.kind, screen);
   const dark = sim.appearance === 'dark';
 
   // The log's button in the top right corner: on the screen while the log is shut, at the end of the log's bar when open.
@@ -144,9 +168,11 @@ function SimulatorScreen({ udid }) {
       <div className="relative flex min-w-0 flex-1 flex-col">
         {!showLog && <div className="absolute top-2 right-2 z-10">{logToggle}</div>}
         <DeviceScreen
-          {...shape}
+          device={DEVICE_OF[sim.kind]}
+          onButton={live ? (name) => act('/button', { button: SIM_BUTTON[name] }) : undefined}
           src={live ? `${streamUrl(udid, status.stream)}&c=${connection}` : null}
           screen={screen}
+          rotation={rotationOf(turn.orientation)}
           onTouch={live ? input.onTouch : undefined}
           onKey={live ? (event) => input.onKey(event, fail) : undefined}
           onError={fail}
@@ -162,6 +188,7 @@ function SimulatorScreen({ udid }) {
           <IconButton icon="Lock" size="sm" title={t('sim.lock')} tooltip={false} disabled={!live} onClick={() => act('/button', { button: 'LOCK' })} />
           <IconButton icon={dark ? 'Sun' : 'Moon'} size="sm" title={t(dark ? 'sim.light' : 'sim.dark')} tooltip={false} disabled={!live || !sim.appearance}
             onClick={() => act('/appearance', { appearance: dark ? 'light' : 'dark' })} />
+          <IconButton icon="RotateDevice" size="sm" title={`${t('sim.rotate')}  ⌘←`} disabled={!live} onClick={() => turn.rotate('left')} />
         </div>
       </div>
       {showLog && (

@@ -12,6 +12,7 @@ import { useDevicesSection } from './Devices.jsx';
 // Dialogs are opened with stellar.openDialog, which asks this file for them by name.
 export { ArchiveDetails } from './Xcode.jsx';
 export { NewSimulator } from './NewSimulator.jsx';
+export { DeviceInfo } from './DeviceInfo.jsx';
 
 export default function XcodeSidebar() {
   const t = useT();

@@ -10,7 +10,7 @@ const { keycodesFor } = await import('../shared/keys.js');
 test('real devices: only those Xcode reaches, with kind and connection', () => {
   const device = (type, transport, tunnel, name) => ({
     identifier: name, deviceProperties: { name, osVersionNumber: '26.1' },
-    hardwareProperties: { deviceType: type, platform: 'iOS', udid: `U-${name}` },
+    hardwareProperties: { deviceType: type, platform: 'iOS', udid: `U-${name}`, marketingName: `${type} Pro` },
     connectionProperties: { transportType: transport, tunnelState: tunnel },
   });
   const list = parseDevices({ result: { devices: [
@@ -22,6 +22,7 @@ test('real devices: only those Xcode reaches, with kind and connection', () => {
     ['Telefoon', 'phone', 'usb', 'U-Telefoon', 'iOS 26.1'],
     ['Tablet', 'tablet', 'wifi', 'U-Tablet', 'iOS 26.1'],
   ]);
+  assert.equal(list[0].model, 'iPhone Pro');
   assert.deepEqual(parseDevices({}), []);
 });
 

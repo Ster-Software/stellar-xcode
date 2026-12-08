@@ -1,11 +1,12 @@
 // The simulators in the Devices section of the Xcode sidebar, a device manager for the user's own simulators (Xcode's,
 // the same in every project): each with its name and OS. As many run as you start, each in a panel of its own: a click
-// starts one there (the panel shows it booting) or brings its panel forward; ▶/■ at the end starts or stops it,
-// right-click for the rest (remove). Nieuwe simulator under the section's + opens the wizard (NewSimulator.jsx).
+// shows what it is (DeviceInfo.jsx, with Starten or Paneel openen); ▶/■ at the end starts it in its panel (which shows it
+// booting) or stops it, right-click for the rest (remove). Nieuwe simulator under the section's + opens the wizard (NewSimulator.jsx).
 import { useState } from 'react';
 import { useExtension, useStellar, useT } from 'stellar';
 import { Button, ContextMenu, Icon, IconButton, ListRow } from 'stellar/ui';
 import { NewSimulator } from './NewSimulator.jsx';
+import { DeviceInfo } from './DeviceInfo.jsx';
 import { call, stateOf } from '../shared/api.js';
 import { kindIcon } from '../shared/kinds.js';
 
@@ -26,21 +27,21 @@ function Missing({ status }) {
   );
 }
 
-/** One simulator: a click starts it or opens its panel, ▶/■ starts or stops it. */
+/** One simulator: a click shows its details, ▶/■ starts or stops it. */
 function SimRow({ sim, state, onOpen, onToggle, onMenu }) {
   const t = useT();
   const busy = state === 'starting' || state === 'stopping';
   return (
     <div className="flex items-center gap-1" onContextMenu={onMenu}>
-      <ListRow onClick={onOpen} className="flex-1">
+      <ListRow onClick={onOpen} className="flex-1" aria-haspopup="dialog">
         <Icon name={kindIcon(sim.kind)} size={14} />
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-foreground">{sim.name}</span>
           <span className="truncate text-xs">{sim.name === sim.model ? sim.os : `${sim.model} · ${sim.os}`}</span>
         </span>
       </ListRow>
-      {busy ? <IconButton size="sm" icon="LoaderRing" iconSize={14} className="[&_svg]:animate-spin" title={t(`sim.${state}`)} tooltip={false} disabled />
-        : <IconButton size="sm" icon={state === 'on' ? 'Stop' : 'Play'} iconSize={14} title={t(state === 'on' ? 'sim.shutdown' : 'sim.boot')} tooltip={false} onClick={onToggle} />}
+      {busy ? <IconButton size="sm" icon="LoaderRing" className="[&_svg]:animate-spin" title={t(`sim.${state}`)} tooltip={false} disabled />
+        : <IconButton size="sm" icon={state === 'on' ? 'Stop' : 'Play'} title={t(state === 'on' ? 'sim.shutdown' : 'sim.boot')} tooltip={false} onClick={onToggle} />}
     </div>
   );
 }
@@ -101,6 +102,14 @@ export function useSimulatorSection({ online, status, refresh }, bridgeError) {
     if (ok) act('/delete', { udid: sim.udid }, { udid: sim.udid, action: 'stopping' });
   };
   const state = (sim) => (pending?.udid === sim.udid ? pending.action : stateOf(sim));
+  // A click on a row: its details; the dialog's button starts it or brings its panel forward.
+  const openInfo = async (sim) => {
+    const on = state(sim) !== 'off';
+    const device = { simulator: true, name: sim.name, model: sim.model, os: sim.os, udid: sim.udid, screen: sim.screen, on };
+    const chosen = await stellar.openDialog(DeviceInfo, { title: sim.name, subtitle: sim.name === sim.model ? sim.os : `${sim.model} · ${sim.os}`, size: 'small', props: { device } });
+    if (chosen === 'start') start(sim);
+    else if (chosen === 'openPanel') openPanel(sim);
+  };
 
   const ready = online && status?.ready;
   const sims = status?.simulators || [];
@@ -124,7 +133,7 @@ export function useSimulatorSection({ online, status, refresh }, bridgeError) {
         {online && status && !status.ready && <Missing status={status} />}
         {ready && sims.map((sim) => (
           <SimRow key={sim.udid} sim={sim} state={state(sim)}
-            onOpen={() => (state(sim) === 'off' ? start(sim) : openPanel(sim))}
+            onOpen={() => openInfo(sim)}
             onToggle={() => (state(sim) === 'on' ? stop(sim) : start(sim))}
             onMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, sim }); }} />
         ))}
