@@ -123,20 +123,27 @@ export function useSimulatorSection({ online, status, refresh }, bridgeError) {
     ];
   };
 
+  const row = (sim) => (
+    <SimRow key={sim.udid} sim={sim} state={state(sim)}
+      onOpen={() => openInfo(sim)}
+      onToggle={() => (state(sim) === 'on' ? stop(sim) : start(sim))}
+      onMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, sim }); }} />
+  );
+  // The ones that are on in a group of their own, at the top of the section (as in Bouwen's destinations).
+  const running = ready ? sims.filter((sim) => sim.booted) : [];
+  const others = ready ? sims.filter((sim) => !sim.booted) : [];
+
   return {
     count: ready ? sims.length + (status.making?.length || 0) : 0,
+    running: running.length > 0 && <div>{running.map(row)}</div>,
+    hasOthers: others.length > 0 || Boolean(ready && status.making?.length),
     newItem: ready ? { label: t('sim.new'), icon: 'Plus', onClick: create } : null,
     empty: ready && sims.length === 0 && !status.making?.length,
     children: (
-      <div className="pt-1">
+      <div>
         {bridgeError && <p className="text-destructive">{bridgeError}</p>}
         {online && status && !status.ready && <Missing status={status} />}
-        {ready && sims.map((sim) => (
-          <SimRow key={sim.udid} sim={sim} state={state(sim)}
-            onOpen={() => openInfo(sim)}
-            onToggle={() => (state(sim) === 'on' ? stop(sim) : start(sim))}
-            onMenu={(e) => { e.preventDefault(); setMenu({ at: { x: e.clientX, y: e.clientY }, sim }); }} />
-        ))}
+        {others.map(row)}
         {ready && (status.making || []).map((m) => (
           <div key={m.name} className="flex items-center gap-2.5 px-2 py-2 text-muted-foreground">
             <Icon name="LoaderRing" size={14} className="animate-spin" />

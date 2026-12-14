@@ -1,10 +1,12 @@
-// The Xcode part of the sidebar (was Stellar's own Xcode tab): pick project, scheme, configuration, team and
-// destination, then Run, Build, Test, Clean or Archive in a terminal tab; and the archives of the scheme, each with its
+// The Xcode part of the sidebar (was Stellar's own Xcode tab): a bar to pick project, scheme, configuration, team and
+// destination, and to Run, Build, Test, Clean or Archive in a terminal tab; and the archives of the scheme, each with its
 // details and an upload to App Store Connect. The main code (main.mjs, lib/xcode.mjs) does the work.
 import { useCallback, useEffect, useState } from 'react';
 import { useDialog, useExtension, useStellar, useT } from 'stellar';
-import { Button, Icon, IconButton, Select } from 'stellar/ui';
-import { ActionField } from './ActionField.jsx';
+import { Button, Icon, IconButton } from 'stellar/ui';
+import { BarButton, BarMenu } from './BarMenu.jsx';
+import { kindIcon } from '../shared/kinds.js';
+import { deviceSubtitle } from './Devices.jsx';
 
 const TASKS = [
   { action: 'run', label: 'Run', icon: 'Play' },
@@ -14,19 +16,28 @@ const TASKS = [
   { action: 'archive', label: 'Archive', icon: 'Archive', titleKey: 'archiveTitle' },
 ];
 const destKey = (d) => d.id || `generic:${d.platform}`;
-const optionLabel = (d) => `${d.name}${d.os ? ` (${d.os})` : ''}`;
+// As a row of the Devices section: the kind's icon, the name, and the platform with its version below it.
+const destKind = (d) => (d.platform === 'macOS' ? 'mac' : /iPad/.test(d.name) ? 'tablet' : /watch/i.test(d.platform) ? 'watch'
+  : /tv/i.test(d.platform) ? 'tv' : /vision|xr/i.test(d.platform) ? 'vision' : 'phone');
+const destIcon = (d) => (destKind(d) === 'mac' ? 'Computer' : kindIcon(destKind(d)));
+const destSubtitle = (d) => [d.platform.replace(/ Simulator$/, ''), d.os].filter(Boolean).join(' ');
 const pick = (list, chosen, preferred) => (list?.includes(chosen) ? chosen : list?.includes(preferred) ? preferred : list?.[0] || null);
 
-/** A real iPhone or iPad Xcode reaches by default, else an iPhone simulator (Xcode's usual first choice). */
-function defaultDestination(list) {
+/**
+ * By default a simulator that is on (the one you're using), else a real iPhone or iPad Xcode reaches, else an iPhone
+ * simulator (Xcode's usual first choice).
+ */
+function defaultDestination(list, booted) {
   const concrete = list.filter((d) => !d.generic);
-  return concrete.find((d) => d.platform === 'iOS')
+  return concrete.find((d) => booted.has(d.id)) || concrete.find((d) => d.platform === 'iOS')
     || concrete.find((d) => d.platform === 'iOS Simulator' && /^iPhone/.test(d.name)) || concrete[0] || list[0] || null;
 }
 
-const GROUPS = [
+// The menu's groups; the simulators that are on (`booted`: their udids) in one of their own, at the top.
+const groups = (booted) => [
+  ['running', (d) => booted.has(d.id)],
   ['devices', (d) => !d.generic && !/Simulator$/.test(d.platform)],
-  ['simulators', (d) => !d.generic && /Simulator$/.test(d.platform)],
+  ['simulators', (d) => !d.generic && /Simulator$/.test(d.platform) && !booted.has(d.id)],
   ['generic', (d) => d.generic],
 ];
 
@@ -43,8 +54,6 @@ function useCall(extension, method, args) {
   return { ...state, reload };
 }
 
-// A div, not a label: the control is a button, which a label would toggle a second time.
-const Field = ({ label, children }) => <div className="flex flex-col gap-[3px] text-[11px] text-muted-foreground [&>span]:flex [&>span]:items-center [&>span]:justify-between"><span>{label}</span>{children}</div>;
 
 const archiveDate = (archive, t, locale) => (archive.created
   ? new Date(archive.created).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }) : t('dateUnknown'));
@@ -76,8 +85,13 @@ export function ArchiveDetails({ archive, locale }) {
   );
 }
 
-/** The Bouwen and Archives sections, as props for <Section>. Null while the project has no Xcode project. */
-export function useXcodeSections() {
+/**
+ * The Archives section, as props for <Section>, and the bar above the sections (project, scheme, configuration, team,
+ * destination and the actions). Null while the project has no Xcode project. `booted`: the
+ * udids of the simulators that are on, listed first among the destinations. `devices`: the real devices (Devices
+ * section), whose kind, version and connection their destinations show, as in that section.
+ */
+export function useXcodeSections({ booted = new Set(), devices = [] } = {}) {
   const t = useT();
   const extension = useExtension();
   const stellar = useStellar();
@@ -98,7 +112,7 @@ export function useXcodeSections() {
   const configuration = pick(schemes.data?.configurations, choices.configuration, 'Debug');
   const destinations = useCall(extension, 'destinations', scheme ? { project, scheme } : null);
   const list = destinations.data || [];
-  const destination = list.find((d) => destKey(d) === choices.destination) || defaultDestination(list);
+  const destination = list.find((d) => destKey(d) === choices.destination) || defaultDestination(list, booted);
   const team = teams.data?.some((x) => x.id === choices.team) ? choices.team : '';
   const archives = useCall(extension, 'archives', scheme ? { scheme } : null);
   // New archives show up by themselves (Xcode's Organizer, or an archive that just finished).
@@ -109,79 +123,23 @@ export function useXcodeSections() {
   }, [scheme, archives.reload]);
   useEffect(() => { if (schemes.error) failed(t('schemesFailed'))({ message: schemes.error }); }, [schemes.error]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // The destinations as menu rows, under a heading per group (devices, simulators, any device).
-  const destinationItems = GROUPS.flatMap(([heading, test]) => {
-    const rows = list.filter(test).map((d) => ({ label: optionLabel(d), chevron: false, checked: destKey(d) === destKey(destination || {}), onClick: () => choose({ destination: destKey(d) }) }));
+  // A real device as in the Devices section (Xcode's destination has no version or connection), else from the destination.
+  const rowLook = (d) => {
+    const device = !d.generic && devices.find((x) => x.udid === d.id || x.id === d.id);
+    return device ? { icon: kindIcon(device.kind), subtitle: deviceSubtitle(device) } : { icon: destIcon(d), subtitle: destSubtitle(d) };
+  };
+  // The destinations as menu rows, under a heading per group (running, devices, simulators, any device).
+  const destinationItems = groups(booted).flatMap(([heading, test]) => {
+    const rows = list.filter(test).map((d) => ({ label: d.name, ...rowLook(d), chevron: false, checked: destKey(d) === destKey(destination || {}), onClick: () => choose({ destination: destKey(d) }) }));
     return rows.length ? [{ heading: t(heading) }, ...rows] : [];
   });
 
   if (!info.data || !projects.length) return null;
   const ready = Boolean(scheme && configuration && destination);
   const start = (action) => extension.call('run', { task: { action, project, scheme, configuration, destination, team: team || null } }).catch(failed(action));
-  const current = projects.find((p) => p.path === project);
-  const task = TASKS.find((x) => x.action === choices.action) || TASKS[0];
+  // Run needs a real device or simulator; the rest also builds for "any device".
+  const canDo = (x) => ready && !(x.action === 'run' && destination.generic);
 
-  const build = {
-    id: 'build',
-    title: t('build'),
-    weight: 2,
-    actions: <IconButton size="sm" icon="ExternalLink" title={t('openXcode')} tooltip={false} onClick={() => extension.call('open', { project })} />,
-    children: (
-      <div className="pt-1">
-        <div className="flex items-center gap-2.5 [&>div]:min-w-0 [&>div]:flex-1 shrink-0 pt-1.5 pb-2.5">
-          <Icon name="Xcode" size={18} />
-          <div><div className="font-semibold">{current.name}</div><div className="truncate text-xs text-muted-foreground">{project}</div></div>
-        </div>
-        <div className="flex flex-col gap-2 pb-3">
-          {projects.length > 1 && (
-            <Field label="Project">
-              <Select label="Project" block className="w-full text-left" value={project} onChange={(value) => choose({ project: value })}
-                options={projects.map((p) => ({ value: p.path, label: p.path }))} />
-            </Field>
-          )}
-          <Field label={<>Scheme <IconButton size="sm" icon="RotateCw" title={t('refreshSchemes')} tooltip={false} disabled={schemes.loading} onClick={schemes.reload} /></>}>
-            {schemes.error ? <div className="text-[12px] whitespace-pre-wrap text-destructive">{t('schemesError')}</div> : (
-              <Select label="Scheme" block className="w-full text-left" value={scheme || ''} disabled={!schemes.data}
-                options={(schemes.data?.schemes || []).map((s) => ({ value: s, label: s }))} onChange={(value) => choose({ scheme: value })} />
-            )}
-          </Field>
-          <Field label={t('configuration')}>
-            <Select label={t('configuration')} block className="w-full text-left" value={configuration || ''} disabled={!schemes.data}
-              options={(schemes.data?.configurations || []).map((c) => ({ value: c, label: c }))} onChange={(value) => choose({ configuration: value })} />
-          </Field>
-          {teams.data?.length > 0 && (
-            <Field label={<>Team <IconButton size="sm" icon="RotateCw" title={t('refreshTeams')} tooltip={false} disabled={teams.loading} onClick={teams.reload} /></>}>
-              <Select label="Team" block className="w-full text-left" value={team} onChange={(value) => choose({ team: value })}
-                options={[{ value: '', label: t('projectTeam') }, ...teams.data.map((x) => ({ value: x.id, label: `${x.name} (${x.id})` }))]} />
-            </Field>
-          )}
-          <Field label={t('destination')}>
-            <ActionField icon="RotateCw" iconLabel={t('refreshDevices')} iconDisabled={!scheme || destinations.loading} onIcon={destinations.reload}
-              menuLabel={t('destination')} items={destinationItems}
-              label={destinations.error ? t('destinationsError') : !list.length && scheme && !destinations.loading ? t('noDestinations', { scheme }) : destination ? optionLabel(destination) : ''}
-              tone={destinations.error || (scheme && !destinations.loading && !list.length) ? 'destructive' : undefined} />
-          </Field>
-        </div>
-        {/* The icon in front does the action, the rest of the field picks it. */}
-        <Field label={t('action')}>
-          <ActionField icon={task.icon} iconLabel={task.label} iconDisabled={!ready || (task.action === 'run' && destination.generic)}
-            iconTitle={task.action === 'run' && destination?.generic ? t('pickDevice') : undefined} onIcon={() => start(task.action)}
-            menuLabel={t('action')} label={task.label}
-            items={TASKS.map((x) => ({ label: x.label, description: x.titleKey ? t(x.titleKey) : undefined, chevron: false, checked: x.action === task.action, onClick: () => choose({ action: x.action }) }))} />
-        </Field>
-        {formatter.data === false && (
-          <div className="mt-3 flex gap-[9px] rounded-lg bg-muted px-[11px] py-2.5 text-[12px]">
-            <Icon name="Sparkles" size={14} className="mt-px shrink-0 text-foreground" />
-            <div className="flex min-w-0 flex-col items-start gap-1 [&_p]:mb-1.5 [&_p]:text-muted-foreground [&_p]:leading-[1.45]">
-              <strong>{t('formatterTitle')}</strong>
-              <p>{t('formatterText')}</p>
-              <Button variant="default" icon="Download" onClick={() => extension.call('installFormatter').then(() => setTimeout(formatter.reload, 15000))}>{t('formatterInstall')}</Button>
-            </div>
-          </div>
-        )}
-      </div>
-    ),
-  };
 
   const archivesSection = {
     id: 'archives',
@@ -209,5 +167,62 @@ export function useXcodeSections() {
       </>
     ),
   };
-  return [build, archivesSection];
+  // The bar above the sections, as Xcode's toolbar: scheme with its configuration and the destination (opening their
+  // menu looks for them again), and under them a button for every action. What went wrong loading them in red under it.
+  // The project (workspace) with its path in the project above the schemes; with more than one, picking one switches.
+  const schemeItems = schemes.data ? [
+    { heading: 'Project' },
+    ...projects.map((p) => ({ label: p.name, icon: 'Xcode', subtitle: p.path, chevron: false, checked: p.path === project, onClick: () => choose({ project: p.path }) })),
+    { heading: 'Scheme' },
+    ...schemes.data.schemes.map((x) => ({ label: x, chevron: false, checked: x === scheme, onClick: () => choose({ scheme: x }) })),
+    { heading: t('configuration') },
+    ...schemes.data.configurations.map((c) => ({ label: c, chevron: false, checked: c === configuration, onClick: () => choose({ configuration: c }) })),
+    // The team that signs, when the Mac knows any (Xcode's accounts); the project's own by default.
+    ...(teams.data?.length ? [
+      { heading: 'Team' },
+      ...[{ id: '', name: t('projectTeam') }, ...teams.data].map((x) => ({
+        label: x.name, subtitle: x.id || undefined, chevron: false, checked: x.id === team, onClick: () => choose({ team: x.id }),
+      })),
+    ] : []),
+  ] : [];
+  const problem = schemes.error ? t('schemesError') : destinations.error ? t('destinationsError')
+    : scheme && !destinations.loading && !list.length ? t('noDestinations', { scheme }) : '';
+  const bar = (
+    // A container: how wide the sidebar is decides the layout (Stellar's is 170–560px, 260 to start with). Narrow, scheme
+    // and destination under each other; side by side from the sidebar's width to start with (260px), which leaves 254px
+    // inside its card (4px margin, 1px border either side; Sidebar.jsx). No Tailwind size for it: @3xs is 256.
+    <div className="@container flex shrink-0 flex-col border-b border-sidebar-border">
+      <div className="flex flex-col @[254px]:flex-row @[254px]:items-stretch">
+        {/* Scheme and configuration in one menu, as Xcode's scheme menu: the scheme, its configuration under it. */}
+        <BarMenu label="Scheme" icon="Xcode" title={scheme} subtitle={configuration} items={schemeItems} loading={!schemes.data && !schemes.error} onOpen={() => { schemes.reload(); teams.reload(); }} />
+        {/* Scheme › destination, as in Xcode's toolbar; under each other the arrow points down. */}
+        <Icon name="ChevronDown" size={14} className="shrink-0 self-center text-muted-foreground @[254px]:hidden" />
+        <Icon name="ChevronRight" size={14} className="hidden shrink-0 self-center text-muted-foreground @[254px]:block" />
+        <BarMenu label={t('destination')} icon={destination && rowLook(destination).icon} title={destination?.name}
+          subtitle={destination && rowLook(destination).subtitle} items={destinationItems} onOpen={destinations.reload}
+          loading={!destination && !problem} />
+      </div>
+      {/* Every action as a button of its own, as Xcode's ▶ and its Product menu, and Xcode itself at the end: the icon with
+          its name under it, sharing the bar's width; under that width three by three, on two lines. */}
+      <div className="grid grid-cols-3 gap-0.5 border-t border-sidebar-border p-1.5 @[254px]:grid-cols-6">
+        {TASKS.map((x) => {
+          const hint = x.action === 'run' && destination?.generic ? t('pickDevice') : x.titleKey ? t(x.titleKey) : undefined;
+          return <BarButton key={x.action} icon={x.icon} label={x.label} hint={hint} disabled={!canDo(x)} onClick={() => start(x.action)} />;
+        })}
+        <BarButton icon="ExternalLink" label="Xcode" hint={t('openXcode')} onClick={() => extension.call('open', { project })} />
+      </div>
+      {problem && <div className="border-t border-sidebar-border px-2 py-1.5 text-xs whitespace-pre-wrap text-destructive">{problem}</div>}
+      {formatter.data === false && (
+        <div className="m-2 mt-0 flex gap-[9px] rounded-lg bg-muted px-[11px] py-2.5 text-[12px]">
+          <Icon name="Sparkles" size={14} className="mt-px shrink-0 text-foreground" />
+          <div className="flex min-w-0 flex-col items-start gap-1 [&_p]:mb-1.5 [&_p]:text-muted-foreground [&_p]:leading-[1.45]">
+            <strong>{t('formatterTitle')}</strong>
+            <p>{t('formatterText')}</p>
+            <Button variant="default" icon="Download" onClick={() => extension.call('installFormatter').then(() => setTimeout(formatter.reload, 15000))}>{t('formatterInstall')}</Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+  return [archivesSection, bar];
 }

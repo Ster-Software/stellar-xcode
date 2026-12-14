@@ -10,7 +10,7 @@ Voor handmatige installatie: pak het bronarchief van een release uit in `~/.stel
 
 ## Gebruik
 
-Open een map met een `.xcodeproj` of `.xcworkspace` en klik op het Xcode-icoon. Kies het project, scheme, de configuratie en bestemming. De zijbalk biedt bouwen, starten, testen, clean, archives en uploaden. Opdrachten draaien in Stellar-terminals; hun uitslag verschijnt ook in de statusbalk.
+Open een map met een `.xcodeproj` of `.xcworkspace` en klik op het Xcode-icoon. Bovenaan de zijbalk kies je, zoals in de werkbalk van Xcode, het project, scheme, de configuratie en het team, en de bestemming, met eronder knoppen voor Run, Build, Test, Clean en Archive. Verder toont de zijbalk je simulators en apparaten, en de archives met uploaden. Opdrachten draaien in Stellar-terminals; hun uitslag verschijnt ook in de statusbalk.
 
 De sectie **Devices** is een apparaatbeheer zoals in de Android-extensie: je eigen simulators (dezelfde als in Xcode) en de echte apparaten die Xcode bereikt. Een klik start een simulator in een eigen paneel, met het live scherm, Home, Vergrendelen, Licht/Donker en het log ernaast; er kunnen er meerdere tegelijk draaien, voor alle projecten en vensters samen. Met **+** maak je een nieuwe simulator (model, OS-versie, naam); ontbreekt de OS-versie, dan wordt de nieuwste eerst gedownload. Een simulator die Stellar startte gaat tien minuten nadat zijn paneel dicht is uit; een simulator die Xcode startte blijft aan. De eerste keer installeert de zijbalk of het paneel idb in `~/.stellar/sim-bridge/`.
 

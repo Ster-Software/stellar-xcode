@@ -36,7 +36,6 @@ export function DeviceInfo({ device }) {
       </dl>
       {device.simulator && (
         <DialogFooter>
-          <Button onClick={() => close()}>{t('dev.close')}</Button>
           {device.on
             ? <Button variant="default" icon="Smartphone" onClick={() => close('openPanel')}>{t('openPanel')}</Button>
             : <Button variant="default" icon="Play" onClick={() => close('start')}>{t('sim.boot')}</Button>}

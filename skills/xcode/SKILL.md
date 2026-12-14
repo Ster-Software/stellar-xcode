@@ -5,12 +5,13 @@ description: How Stellar's Xcode extension works - building, running, testing an
 
 # How Xcode works
 
-Xcode is a Stellar extension for Xcode projects, on macOS only, set up as the Android extension. Its sidebar has three
-sections:
+Xcode is a Stellar extension for Xcode projects, on macOS only, set up as the Android extension. Its sidebar has a
+bar at the top and two sections:
 
-- **Bouwen**: the project (`.xcodeproj`, or the `.xcworkspace` next to it, which wins), scheme, configuration, team
-  (the teams signed in to Xcode's Accounts, or the project's own) and destination (devices, simulators and generic
-  platforms), with **Run**, Build, Test, Clean and Archive, and a button that opens the project in Xcode.
+- **The bar**, as Xcode's toolbar: a scheme menu (the project, `.xcodeproj` or the `.xcworkspace` next to it, which
+  wins; the scheme; the configuration; and the team, the teams signed in to Xcode's Accounts or the project's own) ›
+  the destination (simulators that are on, devices, simulators and generic platforms), and under them a button for
+  **Run**, Build, Test, Clean and Archive and one that opens the project in Xcode.
 - **Archives**: the scheme's archives in Xcode's Organizer, each with its version, build and bundle id, Open in
   Xcode and **Upload** to App Store Connect.
 - **Devices**: the user's simulators (the same as in Xcode: iPhone, iPad, Apple Watch, Apple TV) and the real devices

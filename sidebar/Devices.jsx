@@ -9,7 +9,10 @@ import { kindIcon } from '../shared/kinds.js';
 
 const POLL_MS = 10_000;
 
-/** The devices' part of the Devices section: { count, empty, children }. */
+/** A real device's second line, here and in the Bouwen section's destinations: "iOS 18.2 · Wi-Fi". */
+export const deviceSubtitle = (d) => [d.os, d.connection === 'usb' ? 'USB' : 'Wi-Fi'].filter(Boolean).join(' · ');
+
+/** The devices' part of the Devices section: { list, count, empty, children }. */
 export function useDevicesSection() {
   const extension = useExtension();
   const stellar = useStellar();
@@ -26,6 +29,7 @@ export function useDevicesSection() {
   const openInfo = (d) => stellar.openDialog(DeviceInfo, { title: d.name, subtitle: d.model || d.os, size: 'small', props: { device: { ...d, simulator: false } } });
 
   return {
+    list: devices || [],
     count: devices?.length || 0,
     empty: devices?.length === 0,
     children: devices?.length > 0 && (
@@ -35,7 +39,7 @@ export function useDevicesSection() {
             <Icon name={kindIcon(d.kind)} size={14} />
             <span className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-foreground">{d.name}</span>
-              <span className="truncate text-xs">{[d.os, d.connection === 'usb' ? 'USB' : 'Wi-Fi'].filter(Boolean).join(' · ')}</span>
+              <span className="truncate text-xs">{deviceSubtitle(d)}</span>
             </span>
           </ListRow>
         ))}
